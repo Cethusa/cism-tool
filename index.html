@@ -1,0 +1,216 @@
+<!doctype html><html><head><meta charset="utf-8"><title>CISM Practice Tests</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+button{min-height:40px}.opt{padding:14px 10px!important}.grid span{width:38px!important;padding:8px 0!important}@media(max-width:600px){body{margin:8px auto!important}table{font-size:13px}}
+body{font-family:system-ui,sans-serif;max-width:900px;margin:20px auto;padding:0 14px;color:#222}
+button{padding:8px 14px;margin:3px;border:1px solid #888;border-radius:6px;background:#f4f4f4;cursor:pointer;font-size:14px}
+button.p{background:#1d5fd1;color:#fff;border-color:#1d5fd1}
+nav button.on{background:#222;color:#fff}
+.opt{display:block;padding:10px;margin:6px 0;border:1px solid #ccc;border-radius:6px;cursor:pointer}
+.opt.sel{border-color:#1d5fd1;background:#eaf1ff}
+.good{background:#e3f6e3;border-color:#3a3}.bad{background:#fde4e4;border-color:#c33}
+.rat{font-size:13px;color:#444;margin-top:6px;white-space:pre-wrap}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left;font-size:14px}
+.bar{height:10px;background:#ddd;border-radius:5px}.bar i{display:block;height:10px;border-radius:5px}
+.card{border:1px solid #ddd;border-radius:8px;padding:14px;margin:12px 0}
+.grid span{display:inline-block;width:30px;text-align:center;margin:2px;border:1px solid #aaa;border-radius:4px;cursor:pointer;font-size:12px;padding:3px 0}
+.grid .a{background:#cfe0ff}.grid .c{outline:2px solid #222}.grid .f{background:#ffe9a8}
+</style></head><body>
+<h2>CISM Practice Tests</h2>
+<nav id="nav"></nav>
+<div id="app"></div>
+<script>window.QDATA={"questions":[],"baseline":[]};</script>
+<script>
+let Q=[],BASE=[],S={slots:{},history:[]},T=null,view='home';
+const NSLOTS=5, $=id=>document.getElementById(id), esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function idb(){return new Promise((res,rej)=>{const r=indexedDB.open('cism',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+async function idbGet(k){try{return await Promise.race([idbGet0(k),new Promise((_,r)=>setTimeout(()=>r(0),1500))])}catch(e){return null}}
+async function idbGet0(k){try{const db=await idb();return await new Promise((res,rej)=>{const q=db.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})}catch(e){return null}}
+async function idbPut(k,v){const db=await idb();return new Promise((res,rej)=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})}
+async function init(){let d=await idbGet('bank');if(!d){try{d=JSON.parse(localStorage.getItem('cismbank')||'null')}catch(e){}}d=d||window.QDATA;Q=d.questions;BASE=d.baseline;ST=(await idbGet('study'))||window.STUDY||null;
+ S=JSON.parse(localStorage.getItem('cismstate')||'{}');S.slots=S.slots||{};S.history=S.history||[];S.cards=S.cards||{};buildNav();show('home')}
+async function persist(){localStorage.setItem('cismstate',JSON.stringify(S))}
+function show(v){view=v;VIEWS.forEach(([x])=>$('n-'+x).className=x==v?'on':'');scrollTo(0,0);
+ ({home,dash,sprint,cards,bvf,formula})[v]();}
+// per-question stats: baseline (imported results) + history
+function stats(){const st={};const add=(id,ok)=>{const s=st[id]||(st[id]={n:0,c:0,last:null});s.n++;if(ok)s.c++;s.last=ok};
+ BASE.forEach(b=>add(b.id,b.ok));S.history.forEach(h=>h.items.forEach(i=>add(i.id,i.ok)));return st}
+function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function home(){let h=`<div class="card"><b>Import Question Bank</b><br><small>Upload your Question Bank.xlsx (stays in this browser, never uploaded). Saved tests and results are kept.</small><br><br><input type="file" accept=".xlsx" onchange="importBank(this)"></div><div class="card"><b>New test</b><br><br>
+<label>Questions: <input id="cnt" type="number" value="150" min="5" max="${Q.length}" style="width:70px"></label>
+<label style="margin-left:14px"><input type="checkbox" id="weak"> Focus on weak areas (weights questions toward low-scoring subdomains and ones you got wrong)</label><br><br>
+<b>Mode:</b> <label><input type="radio" name="mode" value="exam" checked> Exam (answers shown at the end)</label> <label style="margin-left:10px"><input type="radio" name="mode" value="practice"> Practice (instant feedback and rationale after each answer)</label><br><br>
+<button class="p" onclick="startTest()">Take Test</button></div><div class="card"><b>Save slots</b>`;
+ for(let i=1;i<=NSLOTS;i++){const s=S.slots[i];h+=`<div style="margin:6px 0">Slot ${i}: `+(s?`${esc(s.label)} (${s.answers.filter(x=>x!=null).length}/${s.ids.length} answered, saved ${esc(s.saved)}) <button onclick="resume(${i})">Resume</button><button onclick="delSlot(${i})">Delete</button>`:'<i>empty</i>')+'</div>'}
+ h+=`</div><div class="card"><b>Back up progress</b> <small>(saved tests, history, flashcard ratings)</small><br><button onclick="exportProgress()">Export progress</button> Import: <input type="file" accept=".json" onchange="importProgress(this)"></div>${ST?'':studyCard('Flashcards, Appendix B and the Formula Bank')}<div class="card">Question bank: ${Q.length} questions. ${S.history.length} tests completed.</div>`;$('app').innerHTML=h}
+function pick(n,weak){if(!weak)return shuffle(Q).slice(0,n).map(q=>q.id);
+ const st=stats(),sub={};Q.forEach(q=>{const s=st[q.id];if(s){const o=sub[q.sub]||(sub[q.sub]={n:0,c:0});o.n+=s.n;o.c+=s.c}});
+ const w=Q.map(q=>{const o=sub[q.sub];const acc=o&&o.n?o.c/o.n:0.5;const s=st[q.id];let x=1+(1-acc)*3;if(s&&s.last===false)x*=2.5;if(s&&s.last===true)x*=0.5;if(!s)x*=1.5;return[q.id,x]});
+ const out=[];while(out.length<n&&w.length){const t=w.reduce((a,b)=>a+b[1],0);let r=Math.random()*t,i=0;for(;i<w.length-1;i++){r-=w[i][1];if(r<=0)break}out.push(w[i][0]);w.splice(i,1)}return out}
+function startTest(){if(!Q.length){alert('No questions yet. Use Import Question Bank first.');return}const n=Math.max(1,Math.min(Q.length,+$('cnt').value||150));
+ const ids=pick(n,$('weak').checked);
+ T={ids,order:ids.map(id=>mkOrder(Q.find(q=>q.id==id))),answers:ids.map(()=>null),flags:ids.map(()=>false),cur:0,slot:null,mode:(document.querySelector('input[name=mode]:checked')||{}).value||'exam',label:(((document.querySelector('input[name=mode]:checked')||{}).value=='practice')?'Practice ':'Test ')+new Date().toLocaleString(),start:Date.now(),elapsed:0};take()}
+function resume(i){const s=S.slots[i];if(s.ids.some(id=>!Q.find(q=>q.id==id)))return alert('This saved test uses questions that are no longer in the bank.');T=JSON.parse(JSON.stringify(s));T.slot=i;T.start=Date.now();take()}
+async function delSlot(i){if(confirm('Delete slot '+i+'?')){delete S.slots[i];await persist();home()}}
+const qOf=i=>Q.find(q=>q.id==T.ids[i]);
+function take(){const i=T.cur,q=qOf(i),pr=T.mode=='practice',done=pr&&T.answers[i]!=null;
+ let h=`<div class="card"><b>Question ${i+1} of ${T.ids.length}</b> ${pr?'<small>[Practice mode]</small>':'<small>(Domain/Subdomain hidden until review)</small>'}${T.sprint?' <small>[Sprint: '+esc(T.sprint)+']</small>':''}<p>${esc(q.q)}</p>`;
+ T.order[i].forEach((oi,k)=>{const op=q.opts[oi],sel=T.answers[i]===oi,LT='ABCDEFGH'[k]+'. ';
+  if(done){const cls=op.ok?'good':(sel?'bad':'');h+=`<div class="opt ${cls}">${op.ok?'✔ ':''}${sel?'<b>[your answer]</b> ':''}${LT}${esc(op.t.replace(/^[A-Z]\.\s*/,''))}<div class="rat">${esc(remap(op.r,T.order[i]))}</div></div>`}
+  else h+=`<label class="opt ${sel?'sel':''}" onclick="ans(${oi})">${LT}${esc(op.t.replace(/^[A-Z]\.\s*/,''))}</label>`});
+ if(done){const ok=q.opts[T.answers[i]].ok;h+=`<p><b>${ok?'✅ Correct':'❌ Incorrect'}</b></p><small>${esc(q.domain)} / ${esc(q.sub)}${+q.set>=9?' (classified by the assistant from keywords, not from the guide)':''}</small>${T.sprint?`<p><label><input type="checkbox" ${T.guess&&T.guess[i]?'checked':''} onchange="toggleGuess()"> I guessed this one (review it even if correct)</label></p>`:''}`}
+ h+=`</div><button onclick="go(${i-1})" ${i?'':'disabled'}>Prev</button><button onclick="go(${i+1})" ${i<T.ids.length-1?'':'disabled'}>Next</button>
+ <button onclick="flag()">${T.flags[i]?'Unflag':'Flag'}</button><button onclick="saveDlg()">Save to slot</button><button class="p" onclick="finish()">Finish test</button>
+ <div class="grid" style="margin-top:10px">`+T.ids.map((_,k)=>`<span class="${T.answers[k]!=null?'a':''} ${T.flags[k]?'f':''} ${k==i?'c':''}" onclick="go(${k})">${k+1}</span>`).join('')+'</div>';
+ $('app').innerHTML=h}
+function ans(oi){if(T.mode=='practice'&&T.answers[T.cur]!=null)return;T.answers[T.cur]=oi;take()}function go(i){T.cur=i;take();scrollTo(0,0)}function flag(){T.flags[T.cur]=!T.flags[T.cur];take()}
+async function saveDlg(){let d=T.slot||(()=>{for(let i=1;i<=NSLOTS;i++)if(!S.slots[i])return i;return 1})();
+ const v=prompt('Save to which slot (1-'+NSLOTS+')? An existing slot will be overwritten.',d);if(!v)return;const n=parseInt(v);if(!(n>=1&&n<=NSLOTS))return alert('Invalid slot');
+ T.elapsed+=Date.now()-T.start;T.start=Date.now();T.slot=n;T.saved=new Date().toLocaleString();
+ S.slots[n]=JSON.parse(JSON.stringify(T));S.slots[n].saved=T.saved;await persist();alert('Saved to slot '+n)}
+async function finish(){const un=T.answers.filter(x=>x==null).length;
+ if(!confirm(un?un+' unanswered (count as incorrect). Finish?':'Finish test?'))return;
+ T.elapsed+=Date.now()-T.start;
+ const items=T.ids.map((id,i)=>{const q=qOf(i);const ok=T.answers[i]!=null&&q.opts[T.answers[i]].ok;return{id,ok,guess:!!(T.guess&&T.guess[i]),pick:T.answers[i],skipped:T.answers[i]==null,sub:q.sub,domain:q.domain,order:T.order[i]}});
+ const h={date:new Date().toISOString(),mode:T.mode,sprint:T.sprint||null,label:T.label,secs:Math.round(T.elapsed/1000),items};
+ S.history.push(h);if(T.slot){delete S.slots[T.slot]}await persist();T=null;review(S.history.length-1,!!h.sprint)}
+function review(hi,only){const h=S.history[hi];const c=h.items.filter(i=>i.ok).length;
+ let o=`<div class="card"><b>${esc(h.label)}</b>: ${c}/${h.items.length} (${Math.round(100*c/h.items.length)}%), ${Math.round(h.secs/60)} min
+ ${h.sprint?`<br>Sprint score: ${Math.round(100*c/h.items.length)}% (${THR}% needed). ${isMastered(h.sprint)?'✅ This domain now counts as mastered.':'Not mastered yet: read the explanations below for every wrong or guessed question, then run another sprint.'}`:''}<br><button onclick="review(${hi},${only?'false':'true'})">${only?'Show all':'Show wrong or guessed only'}</button><button onclick="show('dash')">Dashboard</button></div>`;
+ h.items.forEach((it,k)=>{if(only&&it.ok&&!it.guess)return;const q=Q.find(x=>x.id==it.id);if(!q)return;
+  o+=`<div class="card"><b>Q${k+1}</b> ${it.guess?'🎲 guessed · ':''}${it.ok?'✅ Correct':(it.skipped?'❌ Skipped':'❌ Incorrect')}<br><small>${esc(q.domain)} / ${esc(q.sub)} (source set ${q.set}, Q${q.num})${+q.set>=9?' <i>[domain/subdomain: classified by the assistant from keywords, not from the guide]</i>':''}</small><p>${esc(q.q)}</p>`;
+  q.opts.forEach((op,oi)=>{const cls=op.ok?'good':(it.pick===oi?'bad':'');
+   o+=`<div class="opt ${cls}">${op.ok?'✔ ':''}${it.pick===oi?'<b>[your answer]</b> ':''}${esc(op.t)}<div class="rat">${esc(op.r)}</div></div>`});o+='</div>'});
+ $('app').innerHTML=o;scrollTo(0,0)}
+function dash(){const st={},dm={};
+ const add=(id,ok)=>{const q=Q.find(x=>x.id==id);if(!q)return;[[st,q.sub,q.domain],[dm,q.domain,'']].forEach(([m,k,p])=>{const o=m[k]||(m[k]={n:0,c:0,p});o.n++;if(ok)o.c++})};
+ const idx={};Q.forEach(q=>idx[q.id]=q);
+ BASE.forEach(b=>add(b.id,b.ok));S.history.forEach(h=>h.items.forEach(i=>add(i.id,i.ok)));
+ const rows=m=>Object.entries(m).map(([k,o])=>({k,o,acc:o.c/o.n})).sort((a,b)=>a.acc-b.acc);
+ const tbl=(m,t)=>`<div class="card"><b>${t}</b> (lowest first; &lt;70% = revisit)<table><tr><th>Area</th><th>Answered</th><th>Accuracy</th><th></th></tr>`+rows(m).map(r=>{const p=Math.round(r.acc*100),col=p<70?'#c33':p<80?'#e90':'#3a3';
+  return`<tr><td>${esc(r.k)}</td><td>${r.o.n}</td><td>${p}% ${p<70?'⚠ revisit':p<80?'(borderline)':''}</td><td style="width:30%"><div class="bar"><i style="width:${p}%;background:${col}"></i></div></td></tr>`}).join('')+'</table></div>';
+ let h=`<div class="card">Includes your ${BASE.length} imported results from your Question Bank file plus ${S.history.length} tests taken in this tool. Subdomain accuracy is the key view for what to focus on.</div>`+tbl(dm,'By Domain')+tbl(st,'By Subdomain');
+ h+=`<div class="card"><b>Test history</b><table><tr><th>Date</th><th>Score</th><th>Time</th><th></th></tr>`+S.history.map((t,i)=>{const c=t.items.filter(x=>x.ok).length;return`<tr><td>${esc(t.label)}</td><td>${c}/${t.items.length} (${Math.round(100*c/t.items.length)}%)</td><td>${Math.round(t.secs/60)} min</td><td><button onclick="review(${i})">Review</button></td></tr>`}).reverse().join('')+'</table></div>';
+ $('app').innerHTML=h}
+/* ---- Study content (flashcards, Appendix A/B, sprint text) ---- */
+let ST=null,C={dom:'all',st:'all',shuf:true,deck:null,i:0,flip:false};
+const VIEWS=[['home','Home'],['dash','Dashboard'],['sprint','Sprints'],['cards','Flashcards'],['bvf','Appendix B'],['formula','Formula Bank']];
+function buildNav(){$('nav').innerHTML=VIEWS.map(([k,l])=>`<button id="n-${k}" onclick="show('${k}')">${l}</button>`).join('')}
+function studyCard(what){return `<div class="card"><b>${what} needs the study content file.</b><br><small>Import study-content.json (stays in this browser, never uploaded).</small><br><br><input type="file" accept=".json" onchange="importStudy(this)"></div>`}
+async function importStudy(inp){const f=inp.files[0];inp.value='';if(!f)return;try{const d=JSON.parse(await f.text());
+ if(!d.flashcards||!(d.flashcards.cards||[]).length||!d.formula_bank||!d.best_vs_first)throw new Error('Not a study-content file');
+ if(!confirm('Load '+d.flashcards.cards.length+' flashcards, Appendix B and the Formula Bank?'))return;
+ ST=d;try{await idbPut('study',d)}catch(e){alert('Loaded for this session only: the browser would not store it ('+e.message+').')}show(view)}catch(e){alert('Import failed: '+e.message)}}
+function exportProgress(){const b=new Blob([JSON.stringify(S)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='cism-progress-'+new Date().toISOString().slice(0,10)+'.json';a.click()}
+async function importProgress(inp){const f=inp.files[0];inp.value='';if(!f)return;try{const d=JSON.parse(await f.text());if(!d.history||!d.slots)throw new Error('Not a progress file');
+ if(!confirm('Replace current progress ('+S.history.length+' tests) with the file ('+d.history.length+' tests)?'))return;S=d;S.cards=S.cards||{};await persist();show('home')}catch(e){alert('Import failed: '+e.message)}}
+/* ---- 50-question sprints ---- */
+const SPR=50,THR=75;
+const doms=()=>[...new Set(Q.map(q=>q.domain))].sort();
+const sets=()=>{const m={};Q.forEach(q=>m[q.set]=(m[q.set]||0)+1);return Object.entries(m).sort((a,b)=>a[0]-b[0])};
+const consec=()=>(S.cfg&&S.cfg.consec)||2;
+const sprintPcts=d=>S.history.filter(h=>h.sprint===d).map(h=>Math.round(100*h.items.filter(i=>i.ok).length/h.items.length));
+const isMastered=d=>{const s=sprintPcts(d),n=consec();return s.length>=n&&s.slice(-n).every(x=>x>=THR)};
+function setConsec(v){S.cfg=S.cfg||{};S.cfg.consec=Math.max(1,Math.min(10,+v||2));persist().then(sprint)}
+function setSprintSets(){S.cfg=S.cfg||{};S.cfg.sets=[...document.querySelectorAll('.sset:checked')].map(x=>x.value);persist()}
+function sprint(){if(!Q.length){$('app').innerHTML='<div class="card">Import the question bank first (Home).</div>';return}
+ const sp=ST&&ST.sprint_strategy&&ST.sprint_strategy.sprint,all=sets().map(x=>x[0]),sel=(S.cfg&&S.cfg.sets)||all;
+ let h=`<div class="card"><b>50-question sprints</b><br><small>Drill one domain in sets of ${SPR} questions with instant feedback. After each sprint, read the explanation for every question you got wrong and every one you guessed. Keep drilling a domain until you score ${THR}% or higher consistently, then go back to full simulations (Home, 150 questions).</small>`;
+ if(sp)h+='<ol>'+sp.steps.map(s=>`<li><b>${esc(s.title)}.</b> ${esc(s.text)}</li>`).join('')+`</ol><small>${esc(sp.review_rule)}</small>`;
+ h+=`<br><br><small><b>What "consistently" means here:</b> the guide does not define it. This tool's default is <i>my suggestion, not from the guide</i>: a domain counts as mastered after <input type="number" min="1" max="10" value="${consec()}" style="width:50px" onchange="setConsec(this.value)"> sprints in a row at ${THR}%+.</small></div>`;
+ h+=`<div class="card"><b>Questions to draw from</b> <small>(by Set # in your bank; untick any set you do not want in sprints)</small><br>`+sets().map(([s,n])=>`<label style="margin-right:12px"><input type="checkbox" class="sset" value="${s}" ${sel.includes(s)?'checked':''} onchange="setSprintSets()"> Set ${s} (${n})</label>`).join('')+'</div>';
+ const st=stats();
+ h+=`<div class="card"><b>Domains</b><table><tr><th>Domain</th><th>Questions not yet attempted</th><th>Sprints</th><th>Last scores</th><th>Status</th><th></th></tr>`+doms().map(d=>{const pc=sprintPcts(d),un=Q.filter(q=>q.domain==d&&sel.includes(q.set)&&!st[q.id]).length;
+  return`<tr><td>${esc(d)}</td><td>${un}</td><td>${pc.length}</td><td>${pc.slice(-4).map(x=>x+'%').join(', ')||'-'}</td><td>${isMastered(d)?'✅ Mastered':pc.length?'Keep drilling':'Not started'}</td><td><button class="p" onclick="startSprint(${JSON.stringify(d).replace(/"/g,'&quot;')})">Start sprint</button></td></tr>`}).join('')+'</table></div>';
+ $('app').innerHTML=h}
+function startSprint(d){const sel=(S.cfg&&S.cfg.sets)||sets().map(x=>x[0]),st=stats();
+ const pool=Q.filter(q=>q.domain==d&&sel.includes(q.set));if(pool.length<1)return alert('No questions in this domain for the selected sets.');
+ const rank=q=>{const s=st[q.id];return !s?0:(s.last===false?1:2)};
+ const ids=shuffle(pool).sort((a,b)=>rank(a)-rank(b)).slice(0,SPR).map(q=>q.id);const sh=shuffle(ids);
+ T={ids:sh,order:sh.map(id=>mkOrder(Q.find(q=>q.id==id))),answers:sh.map(()=>null),flags:sh.map(()=>false),guess:sh.map(()=>false),cur:0,slot:null,mode:'practice',sprint:d,label:'Sprint: '+d+' '+new Date().toLocaleString(),start:Date.now(),elapsed:0};take()}
+function toggleGuess(){T.guess=T.guess||[];T.guess[T.cur]=!T.guess[T.cur];take()}
+/* ---- Flashcards ---- */
+function cardStat(id){return (S.cards&&S.cards[id]&&S.cards[id].s)||''}
+function cards(){if(!ST)return $('app').innerHTML=studyCard('Flashcards');const all=ST.flashcards.cards;
+ if(!C.deck){const names=[...new Set(all.map(c=>c.domain+'|'+c.domain_name))].sort();
+  const cnt=(d)=>{const l=all.filter(c=>d=='all'||c.domain==d);return l.length+' cards: '+l.filter(c=>cardStat(c.id)=='k').length+' known, '+l.filter(c=>cardStat(c.id)=='a').length+' need review'};
+  let h=`<div class="card"><b>Flashcards (${all.length})</b><br><small>${esc(ST.flashcards.domain_tagging||'')}</small><br><small>Source: the bonus flashcard PDF linked from the Scherer guide.</small><br><br>
+  <label>Domain: <select id="cd">`+['all',...[...new Set(all.map(c=>c.domain))].sort()].map(d=>`<option value="${d}" ${C.dom==d?'selected':''}>${d=='all'?'All domains ('+all.length+')':'D'+d+' '+esc(all.find(c=>c.domain==d).domain_name)+' (inferred), '+cnt(d)}</option>`).join('')+`</select></label><br><br>
+  <label>Show: <select id="cs"><option value="all">All</option><option value="">Not yet rated</option><option value="a">Need review</option><option value="k">Known</option></select></label>
+  <label style="margin-left:14px"><input type="checkbox" id="csh" ${C.shuf?'checked':''}> Shuffle</label><br><br><button class="p" onclick="startCards()">Start</button></div>`;
+  return $('app').innerHTML=h}
+ const c=C.deck[C.i];if(!c){C.deck=null;return cards()}
+ $('app').innerHTML=`<div class="card"><small>Card ${C.i+1} of ${C.deck.length} · D${c.domain} ${esc(c.domain_name)} (inferred) · #${c.id} ${cardStat(c.id)=='k'?'· ✅ known':cardStat(c.id)=='a'?'· 🔁 need review':''}</small>
+ <div onclick="C.flip=!C.flip;cards()" style="cursor:pointer;min-height:140px;padding:16px 4px"><p style="font-size:18px"><b>${C.flip?'Answer':'Question'}</b></p><p style="font-size:18px">${esc(C.flip?c.back:c.front)}</p><small>${C.flip?'':'Tap the card to show the answer'}</small></div></div>
+ <button onclick="C.i=Math.max(0,C.i-1);C.flip=false;cards()">Prev</button><button onclick="C.flip=!C.flip;cards()">Flip</button><button onclick="rate(${c.id},'a')">🔁 Need review</button><button class="p" onclick="rate(${c.id},'k')">✅ Know it</button><button onclick="C.i=Math.min(C.deck.length-1,C.i+1);C.flip=false;cards()">Next</button><br><button onclick="C.deck=null;cards()">Back to deck setup</button>`}
+function startCards(){C.dom=$('cd').value;C.st=$('cs').value;C.shuf=$('csh').checked;let d=ST.flashcards.cards.filter(c=>(C.dom=='all'||c.domain==C.dom)&&(C.st=='all'||cardStat(c.id)==C.st));
+ if(!d.length)return alert('No cards match.');C.deck=C.shuf?shuffle(d):d;C.i=0;C.flip=false;cards()}
+async function rate(id,s){S.cards=S.cards||{};S.cards[id]={s,t:Date.now()};await persist();if(C.i<C.deck.length-1){C.i++;C.flip=false}else{alert('End of deck.');C.deck=null}cards()}
+/* ---- Appendix B and Formula Bank ---- */
+const P=t=>`<p>${esc(t)}</p>`;
+function bvf(){if(!ST)return $('app').innerHTML=studyCard('Appendix B');const b=ST.best_vs_first;
+ let h=`<div class="card"><b>${esc((b.source||'').replace(/^.*Appendix B:\s*/,'Appendix B: '))}</b><small> (Scherer guide)</small>${P(b.intro)}${P(b.logic)}</div>`;
+ h+=`<div class="card"><table><tr>${b.matrix.columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>`+b.matrix.rows.map(r=>`<tr>${r.map((x,i)=>i?`<td>${esc(x)}</td>`:`<td><b>${esc(x)}</b></td>`).join('')}</tr>`).join('')+'</table></div>';
+ [b.first,b.best].forEach(x=>h+=`<div class="card"><b>${esc(x.title)}</b>${P(x.description)}<p><b>${esc(x.what_it_means)}</b> ${esc(x.focus)}</p><small>Common answers:</small><ul>${x.common_answers.map(a=>`<li>${esc(a)}</li>`).join('')}</ul></div>`);
+ h+=`<div class="card"><b>${esc(b.framework_title)}</b>${P(b.framework_intro)}<ol>${b.framework_steps.map(s=>`<li><b>${esc(s.title)}.</b> ${esc(s.text)}</li>`).join('')}</ol></div>`;
+ h+=`<div class="card"><b>Common traps</b><ul>${b.traps.map(t=>`<li><b>${esc(t.name)}.</b> ${esc(t.text)}</li>`).join('')}</ul></div>`;
+ h+=`<div class="card"><b>Mini-scenarios</b>`+b.mini_scenarios.map(s=>`<div style="margin:10px 0"><b>${esc(s.title)}</b> (${esc(s.type)})<br>${esc(s.question)}<br><button onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">Show / hide answer</button><div hidden><b>Answer:</b> ${esc(s.answer)}<div class="rat">${esc(s.explanation)}</div></div></div>`).join('')+'</div>';
+ h+=`<div class="card"><b>Exam insight</b>${P(b.exam_insight)}<b>Checklist</b><ul>${b.checklist.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`;$('app').innerHTML=h;scrollTo(0,0)}
+function formula(){if(!ST)return $('app').innerHTML=studyCard('The Formula Bank');const f=ST.formula_bank;
+ let h=`<div class="card"><b>Formula Bank (Appendix A)</b>${P(f.intro)}</div>`;
+ f.groups.forEach(g=>{h+=`<div class="card"><b>${esc(g.title)}</b>${P(g.summary)}`;
+  g.items.forEach(i=>{h+=`<div style="border-top:1px solid #ddd;margin-top:10px;padding-top:6px"><b>${esc(i.name)}</b>`+(i.formula?`<p style="font-family:monospace;background:#f4f4f4;padding:6px;border-radius:4px">${esc(i.formula)}</p>`:'');
+   (i.definitions||(i.definition?[{text:i.definition}]:[])).forEach(d=>h+=`<p>${d.term?'<b>'+esc(d.term)+':</b> ':''}${esc(d.text)}</p>`);
+   if(i.explanation)h+=P(i.explanation);if(i.example)h+=`<p><b>Example:</b> ${esc(i.example)}</p>`;if(i.exam_tip)h+=`<p><b>Exam tip:</b> ${esc(i.exam_tip)}</p>`;if(i.bc_relationship)h+=`<p><b>BC relationship:</b> ${esc(i.bc_relationship)}</p>`;h+='</div>'});
+  if(g.point_of_failure){const p=g.point_of_failure;h+=`<div style="border-top:1px solid #ddd;margin-top:10px;padding-top:6px"><b>${esc(p.title)}</b><table>`+p.rows.map(r=>`<tr><td>${esc(r.label)}</td><td><b>${esc(r.metric)}</b></td><td>${esc(r.text)}</td></tr>`).join('')+'</table></div>'}
+  h+='</div>'});
+ if((f.extra_formulas||[]).length)h+=`<div class="card"><b>Also</b><ul>`+f.extra_formulas.map(x=>`<li><b>${esc(x.name)}:</b> ${esc(x.formula)} <small>(from ${esc(x.source)}, not Appendix A)</small></li>`).join('')+'</ul></div>';
+ $('app').innerHTML=h;scrollTo(0,0)}
+
+/* options are shuffled in the app; questions whose options refer to each other keep file order */
+const REFS=/(all|none) of the above|\bboth [A-D]\b|\b[A-D] (and|or) [A-D]\b|\b[A-D] only\b/i;
+function mkOrder(q){const o=q.opts.map((_,i)=>i);return q.opts.some(p=>REFS.test(p.t))?o:shuffle(o)}
+function remap(t,order){if(order.every((v,i)=>v===i))return t;const pos={};order.forEach((oi,k)=>pos[oi]=k);
+ return t.replace(/\b(Option |answer is |correct answer is |Answer: )([A-H])\b/g,(m,p,l)=>{const k=pos['ABCDEFGH'.indexOf(l)];return k==null?m:p+'ABCDEFGH'[k]})}
+
+/* ---- Excel import ---- */
+async function inflateRaw(u8){const ds=new DecompressionStream('deflate-raw');const w=ds.writable.getWriter();w.write(u8);w.close();return new Uint8Array(await new Response(ds.readable).arrayBuffer())}
+async function unzip(buf){const u=new Uint8Array(buf),dv=new DataView(buf);let e=u.length-22;while(e>=0&&dv.getUint32(e,true)!==0x06054b50)e--;if(e<0)throw new Error('Not an .xlsx file');
+ const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);const files={};const td=new TextDecoder();
+ for(let i=0;i<n;i++){const m=dv.getUint16(p+10,true),cs=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true);
+  const name=td.decode(u.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;
+  if(!/^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/[^\/]+\.xml)$/.test(name))continue;
+  const ds=lo+30+dv.getUint16(lo+26,true)+dv.getUint16(lo+28,true);const raw=u.subarray(ds,ds+cs);
+  files[name]=td.decode(m===0?raw:await inflateRaw(raw))}
+ return files}
+function xml(s){return new DOMParser().parseFromString(s,'application/xml')}
+function colIdx(ref){let c=0;for(const ch of ref.replace(/[0-9]/g,''))c=c*26+ch.charCodeAt(0)-64;return c-1}
+function sheetRows(f,path,ss){const d=xml(f[path]);const rows=[];
+ d.querySelectorAll('sheetData > row').forEach(r=>{const row=[];r.querySelectorAll(':scope > c').forEach(c=>{const t=c.getAttribute('t');let v;
+  if(t==='inlineStr')v=[...c.querySelectorAll('t')].map(x=>x.textContent).join('');
+  else{const ve=c.querySelector('v');v=ve?ve.textContent:'';if(t==='s')v=ss[+v]}
+  row[colIdx(c.getAttribute('r'))]=v});rows.push(row)});return rows}
+async function parseXlsx(buf){const f=await unzip(buf);
+ const ss=f['xl/sharedStrings.xml']?[...xml(f['xl/sharedStrings.xml']).querySelectorAll('si')].map(si=>[...si.querySelectorAll('t')].map(t=>t.textContent).join('')):[];
+ const wb=xml(f['xl/workbook.xml']),rel=xml(f['xl/_rels/workbook.xml.rels']);const rid={};
+ rel.querySelectorAll('Relationship').forEach(r=>rid[r.getAttribute('Id')]=r.getAttribute('Target'));
+ const sheets={};wb.querySelectorAll('sheet').forEach(s=>{let t=rid[s.getAttribute('r:id')]||rid[s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id')];t=t.replace(/^\//,'');sheets[s.getAttribute('name')]='xl/'+t.replace(/^xl\//,'')});
+ if(!sheets['Question Bank'])throw new Error('No sheet named "Question Bank" found');
+ const qs={},order=[];sheetRows(f,sheets['Question Bank'],ss).slice(1).forEach(r=>{if(!r[0])return;
+  const k=r[6]+'-'+r[7];if(!qs[k]){qs[k]={id:k,set:String(r[6]),num:String(r[7]),q:r[0],domain:r[4],sub:r[5],opts:[]};order.push(k)}
+  qs[k].opts.push({t:r[1],ok:r[2]==='Y',r:r[3]||''})});
+ const base=[];if(sheets['Results'])sheetRows(f,sheets['Results'],ss).slice(1).forEach(r=>{if(r[0])base.push({id:r[0]+'-'+r[1],ok:r[3]==='Correct'})});
+ const questions=order.map(k=>qs[k]);
+ const bad=questions.filter(q=>q.opts.length<2||!q.opts.some(o=>o.ok));
+ if(!questions.length)throw new Error('No questions found');
+ return{questions,baseline:base,warn:bad.length?bad.length+' question(s) have fewer than 2 options or no correct answer: '+bad.slice(0,5).map(q=>q.id).join(', '):''}}
+async function importBank(inp){const file=inp.files[0];inp.value='';if(!file)return;
+ try{const d=await parseXlsx(await file.arrayBuffer());const old=new Set(Q.map(q=>q.id));const added=d.questions.filter(q=>!old.has(q.id)).length;
+  const nid=new Set(d.questions.map(q=>q.id));const gone=Q.filter(q=>!nid.has(q.id)).length;
+  const msg=`Found ${d.questions.length} questions (${added} new, ${gone} no longer in the file) and ${d.baseline.length} results.`+(d.warn?'\n\nWarning: '+d.warn:'')+'\n\nReplace the question bank? Your saved tests and results are kept.';
+  if(!confirm(msg))return;await saveBank(d);Q=d.questions;BASE=d.baseline;home();alert('Question bank updated: '+Q.length+' questions.')}
+ catch(e){alert('Import failed, nothing changed: '+e.message)}}
+async function saveBank(d){await idbPut('bank',{questions:d.questions,baseline:d.baseline});try{localStorage.removeItem('cismbank')}catch(e){}}
+init();
+</script></body></html>
